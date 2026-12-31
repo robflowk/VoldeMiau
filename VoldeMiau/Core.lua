@@ -22,6 +22,8 @@ local DEFAULTS = {
     popupSize = 100,    -- percent
     popupX = 0,         -- from the middle of the screen
     popupY = 140,
+    minimap = true,
+    minimapAngle = 220, -- degrees around the minimap, measured from the right
     muted = {},         -- [file] = true for meows switched off
     count = 0,
 }
@@ -116,17 +118,19 @@ function ns.PlayMeow(sound)
             StopSound(handle)
         end
     end
+    playing[1], playing[2], playingUntil = nil, nil, 0
     local willPlay, handle = PlayFile(sound.file, math.min(db.volume, 100))
     if not willPlay then
+        ns.HidePopup()
         Debug("nicht abgespielt:", sound.file, "- Kanal stumm oder Datei fehlt")
         return false
     end
-    playing, playingUntil = { handle }, GetTime() + (sound.length or 0)
+    playing[1], playingUntil = handle, GetTime() + (sound.length or 0)
     -- The files are as loud as they can be. The same file started in the same
     -- frame adds up, so a second copy gives up to +6 dB.
     if db.volume > 100 then
-        local _, second = PlayFile(sound.file, db.volume - 100)
-        playing[#playing + 1] = second
+        local ok, second = PlayFile(sound.file, db.volume - 100)
+        if ok then playing[#playing + 1] = second end
     end
     ns.ShowPopup(sound)
     return true
@@ -175,7 +179,7 @@ end
 local SLACK = 0.15
 local SWING_WINDOW = 1
 local CAST_WINDOW = 1.5
-local RANGED_SWING = 2 -- Enum.PlayerSwingType.Ranged
+local RANGED_SWING = Enum and Enum.PlayerSwingType and Enum.PlayerSwingType.Ranged or 2
 local AUTO_ATTACK = 6603
 
 local lastSwing, lastCast = -100, -100
@@ -191,7 +195,9 @@ local function Swinging(time)
         return Within(time - lastSwing, SWING_WINDOW)
     end
     -- Without PLAYER_SWING: auto attack switched on is the best hint.
-    return IsCurrentSpell and IsCurrentSpell(AUTO_ATTACK) or false
+    if not IsCurrentSpell then return false end
+    local active = IsCurrentSpell(AUTO_ATTACK)
+    return Known(active) and active
 end
 
 local function WasMine(time, onTarget)
@@ -201,16 +207,21 @@ local function WasMine(time, onTarget)
     return Within(time - lastCast, CAST_WINDOW) or (onTarget and Swinging(time))
 end
 
+-- Changing detection options must invalidate delayed callbacks, even after re-enabling.
+local generation = 0
+
 local function IfMine(time, onTarget, why)
     if WasMine(time, onTarget) then
         OnOwnCrit(why)
         return
     end
     -- The cast event may arrive a moment after the hit it belongs to.
+    local token = generation
     C_Timer.After(SLACK, function()
+        if token ~= generation then return end
         if WasMine(time, onTarget) then
             OnOwnCrit(why)
-        else
+        elseif debugMode then
             Debug(why, ("- nicht von dir (Schlag %+.2f s, Zauber %+.2f s)"):format(
                 lastSwing - time, lastCast - time))
         end
@@ -230,9 +241,8 @@ local function QueueCrit(onTarget, why)
     local crit = { time = GetTime(), onTarget = onTarget, why = why }
     pending = crit
     C_Timer.After(0, function()
-        if pending == crit then
-            pending = nil
-        end
+        if pending ~= crit then return end
+        pending = nil
         IfMine(crit.time, crit.onTarget, crit.why)
     end)
 end
@@ -247,9 +257,15 @@ local MIN_HISTORY = 3
 local CRIT_FACTOR = 1.3
 local KILL_WINDOW = 0.3
 local history = {}
-local pendingHit
+local hit = {} -- Reuse one slot. Only the most recent hit can still be a killing blow.
+local checkingKill = false
 
-local function Remember(hit)
+function ns.ResetDetection()
+    generation = generation + 1
+    pending, hit.time = nil, nil
+end
+
+local function Remember()
     local list = history[hit.school]
     if not list then
         list = {}
@@ -261,7 +277,7 @@ local function Remember(hit)
     end
 end
 
-local function LooksLikeCrit(hit)
+local function LooksLikeCrit()
     local list = history[hit.school]
     if not list or #list < MIN_HISTORY then
         return false
@@ -275,44 +291,45 @@ local function IsDead(unit)
     return Known(dead) and dead and true or false
 end
 
-local function OnKill(how)
-    local hit = pendingHit
-    pendingHit = nil
-    if hit and LooksLikeCrit(hit) then
-        Debug("Todesstoß", hit.amount, how, "- sieht nach Crit aus")
-        IfMine(hit.time, true, "Todesstoß")
+local function OnKill()
+    local time = hit.time
+    hit.time = nil
+    if db.enabled and db.killGuess and LooksLikeCrit() then
+        Debug("Todesstoß", hit.amount, "- sieht nach Crit aus")
+        IfMine(time, true, "Todesstoß")
     end
 end
 
-local function TrackHit(amount, school)
-    -- A hit followed by another one did not kill.
-    if pendingHit then
-        Remember(pendingHit)
-    end
-    local hit = { amount = amount, school = school or 0, time = GetTime() }
-    pendingHit = hit
-    if IsDead("target") then
-        OnKill("sofort tot")
+-- Keep at most one timer in flight. If a newer hit replaced the old one,
+-- wait only for the remainder of the newest hit's window.
+local function CheckKill()
+    checkingKill = false
+    if not hit.time then return end
+    local remaining = KILL_WINDOW - (GetTime() - hit.time)
+    if remaining > 0.001 then
+        checkingKill = true
+        C_Timer.After(remaining, CheckKill)
         return
     end
-    -- UnitIsDead may flip a moment after the hit, or the client clears the
-    -- target when the mob dies.
-    C_Timer.After(KILL_WINDOW, function()
-        if pendingHit ~= hit then
+    local exists = UnitExists("target")
+    if Known(exists) and exists then
+        if IsDead("target") then
+            OnKill()
             return
         end
-        local exists = UnitExists("target")
-        if not Known(exists) then
-            pendingHit = nil
-        elseif not exists then
-            OnKill("Ziel weg")
-        elseif IsDead("target") then
-            OnKill("tot")
-        else
-            pendingHit = nil
-            Remember(hit)
-        end
-    end)
+        Remember()
+    end
+    hit.time = nil
+end
+
+local function TrackHit(amount, school)
+    hit.amount, hit.school, hit.time = amount, school or 0, GetTime()
+    if IsDead("target") then
+        OnKill()
+    elseif not checkingKill then
+        checkingKill = true
+        C_Timer.After(KILL_WINDOW, CheckKill)
+    end
 end
 
 -- Events ----------------------------------------------------------------
@@ -345,7 +362,6 @@ local function OnUnitCombat(unit, event, flags, amount, school)
         amount = nil
     end
     local isTarget = unit == "target"
-    local isPlate = db.nameplates and unit:find("^nameplate") ~= nil
     local isPlayer = unit == "player"
     local critical = flags == "CRITICAL"
 
@@ -356,13 +372,20 @@ local function OnUnitCombat(unit, event, flags, amount, school)
         end
         return
     end
-    if event ~= "WOUND" or not (isTarget or isPlate) or not Hostile(unit) then
-        return
+    if event ~= "WOUND" then return end
+    if not isTarget and not (critical and db.nameplates and unit:find("^nameplate")) then return end
+    if not critical and not db.killGuess then return end
+    if not Hostile(unit) then return end
+
+    -- Any later wound rules out the previous hit, even if the new amount is hidden.
+    if isTarget and hit.time then
+        Remember()
+        hit.time = nil
     end
     if critical then
         Debug(unit, "Crit", amount or "(geheim)")
         QueueCrit(isTarget, "Crit")
-    elseif isTarget and db.killGuess and Known(school) and amount and amount > 0 then
+    elseif Known(school) and amount and amount > 0 then
         TrackHit(amount, school)
     end
 end
@@ -370,10 +393,13 @@ end
 local frame = CreateFrame("Frame")
 
 local function TryRegister(event, unit)
+    local ok, registered
     if unit then
-        return pcall(frame.RegisterUnitEvent, frame, event, unit)
+        ok, registered = pcall(frame.RegisterUnitEvent, frame, event, unit)
+    else
+        ok, registered = pcall(frame.RegisterEvent, frame, event)
     end
-    return pcall(frame.RegisterEvent, frame, event)
+    return ok and registered ~= false
 end
 
 local function CopyDefaults(target, defaults)
@@ -388,12 +414,8 @@ end
 
 local handlers = {}
 
-function handlers.ADDON_LOADED(name)
-    if name ~= ADDON then
-        return
-    end
-    if type(VoldeMiauDB) ~= "table" then VoldeMiauDB = {} end
-    db = VoldeMiauDB
+function ns.NormalizeSettings(saved)
+    local db = type(saved) == "table" and saved or {}
     -- Up to 1.1.0 the head sat at the side and 100 was the loudest. Both were
     -- saved without being chosen, so drop them once for the new defaults.
     if not db.version then
@@ -406,7 +428,6 @@ function handlers.ADDON_LOADED(name)
         db.version = 2
     end
     CopyDefaults(db, DEFAULTS)
-    ns.db = db
     if not ns.CHANNEL_LABEL[db.channel] then
         db.channel = DEFAULTS.channel
     end
@@ -417,19 +438,44 @@ function handlers.ADDON_LOADED(name)
     db.popupSize = math.max(50, math.min(200, db.popupSize))
     db.count = math.max(0, math.floor(db.count))
 
-    TryRegister("UNIT_COMBAT")
+    db.minimapAngle = db.minimapAngle % 360
+    return db
+end
+
+function handlers.ADDON_LOADED(name)
+    if name ~= ADDON or db then return end
+    frame:UnregisterEvent("ADDON_LOADED")
+    db = ns.NormalizeSettings(VoldeMiauDB)
+    VoldeMiauDB, ns.db = db, db
+    if not TryRegister("UNIT_COMBAT") then
+        Print("Kampfereignisse sind nicht verfügbar. Automatische Miaus sind inaktiv.")
+    end
+    TryRegister("PLAYER_TARGET_CHANGED")
+    TryRegister("PLAYER_ENTERING_WORLD")
     hasSwingEvent = TryRegister("PLAYER_SWING")
     TryRegister("UNIT_SPELLCAST_SUCCEEDED", "player")
     TryRegister("UNIT_SPELLCAST_CHANNEL_START", "player")
     TryRegister("UNIT_SPELLCAST_CHANNEL_STOP", "player")
 
     ns.BuildOptions()
+    ns.UpdateMinimap()
 end
 
 handlers.UNIT_COMBAT = OnUnitCombat
 
-function handlers.PLAYER_SWING(swingType)
-    if not Known(swingType) then return end
+function handlers.PLAYER_ENTERING_WORLD()
+    ns.ResetDetection()
+    lastSwing, lastCast, channeling = -100, -100, false
+    ns.OnEnteringWorld()
+end
+
+function handlers.PLAYER_TARGET_CHANGED()
+    -- Losing or switching targets does not prove that the old target died.
+    hit.time = nil
+end
+
+function handlers.PLAYER_SWING(_, swingType)
+    if not Known(swingType) or swingType == nil then return end
     if swingType == RANGED_SWING then
         -- The shot still has to fly.
         lastCast = GetTime()
@@ -468,6 +514,7 @@ function ns.Test()
 end
 
 local function SetEnabled(on)
+    if db.enabled ~= on then ns.ResetDetection() end
     db.enabled = on
     Print(on and "an" or "aus")
     if ns.RefreshOptions then
@@ -489,10 +536,15 @@ SlashCmdList.VOLDEMIAU = function(msg)
         SetEnabled(true)
     elseif cmd == "aus" or cmd == "off" then
         SetEnabled(false)
+    elseif cmd == "minimap" then
+        db.minimap = not db.minimap
+        ns.UpdateMinimap()
+        ns.RefreshOptions()
+        Print("Minimap-Symbol", db.minimap and "an" or "aus")
     elseif cmd == "debug" then
         debugMode = not debugMode
         Print("Debug", debugMode and "an" or "aus")
     else
-        Print("/miau – Einstellungen, /miau test, /miau bewegen, /miau an|aus, /miau debug")
+        Print("/miau – Einstellungen, /miau test, /miau bewegen, /miau an|aus, /miau minimap, /miau debug")
     end
 end

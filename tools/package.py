@@ -1,17 +1,42 @@
+"""Build the installable ZIP from the TOC and the add-on's media directories."""
 from pathlib import Path
-import re, zipfile
+import re
+import zipfile
+
 root = Path(__file__).resolve().parents[1]
 addon = root / 'VoldeMiau'
-toc = (addon / 'VoldeMiau.toc').read_text()
+toc = (addon / 'VoldeMiau.toc').read_text(encoding='utf-8')
 version = re.search(r'^## Version: ([0-9.]+)$', toc, re.M)[1]
-files = ['VoldeMiau.toc'] + re.findall(r'^[A-Za-z]+\.lua$', toc, re.M)
-files += [f'sounds/voldork_{n}_{v}.ogg' for n in range(1,7) for v in (25,50,75,100)]
-files += [f'heads/voldork_{n}.tga' for n in range(1,6)]
+icon = re.search(r'^## IconTexture: Interface\\AddOns\\VoldeMiau\\([\w-]+\.tga)$', toc, re.M)[1]
+files = ['VoldeMiau.toc', icon]
+for line in toc.splitlines():
+    name = line.strip()
+    if name and not name.startswith('#'):
+        if not re.fullmatch(r'[\w-]+\.lua', name):
+            raise ValueError(f'Unsupported TOC entry: {name}')
+        files.append(name)
+
+for folder, suffix in [('heads', '.tga'), ('sounds', '.ogg')]:
+    assets = [f'{folder}/{p.name}' for p in (addon / folder).iterdir()
+              if p.suffix == suffix and not p.name.startswith('.') and p.is_file()]
+    if not assets:
+        raise ValueError(f'No assets in {folder}')
+    files.extend(assets)
+
+if len(files) != len(set(files)):
+    raise ValueError('Duplicate TOC entry')
 out = root / 'release' / f'VoldeMiau-{version}.zip'
 out.parent.mkdir(exist_ok=True)
-with zipfile.ZipFile(out, 'w') as z:
-    for name in sorted(files):
-        z.writestr(zipfile.ZipInfo('VoldeMiau/' + name), (addon / name).read_bytes(), zipfile.ZIP_DEFLATED)
-with zipfile.ZipFile(out) as z:
-    assert z.testzip() is None and len(z.namelist()) == len(set(files))
+tmp = out.with_suffix('.zip.tmp')
+try:
+    with zipfile.ZipFile(tmp, 'w') as archive:
+        for name in sorted(files):
+            info = zipfile.ZipInfo('VoldeMiau/' + name)
+            archive.writestr(info, (addon / name).read_bytes(), zipfile.ZIP_DEFLATED)
+    with zipfile.ZipFile(tmp) as archive:
+        if archive.testzip() is not None or len(archive.namelist()) != len(files):
+            raise ValueError('ZIP verification failed')
+    tmp.replace(out)
+finally:
+    tmp.unlink(missing_ok=True)
 print(out, len(files))

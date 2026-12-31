@@ -44,9 +44,6 @@ local function Pose(scale, alpha, angle)
 end
 
 local function OnUpdate(_, dt)
-    if moving then
-        return
-    end
     elapsed = elapsed + dt
     if elapsed < POP_IN then
         Pose(PopScale(elapsed / POP_IN), 1, 0)
@@ -56,6 +53,13 @@ local function OnUpdate(_, dt)
         local left = 1 - (elapsed - hold) / FADE_OUT
         Pose(0.7 + 0.3 * left, left, 0)
     else
+        ns.HidePopup()
+    end
+end
+
+function ns.HidePopup()
+    if frame and not moving then
+        frame:SetScript("OnUpdate", nil)
         frame:Hide()
     end
 end
@@ -106,7 +110,6 @@ local function Create()
     caption:SetTextColor(1, 0.62, 0.78)
     caption.holder = holder
 
-    frame:SetScript("OnUpdate", OnUpdate)
     frame:SetScript("OnDragStart", frame.StartMoving)
     frame:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
@@ -130,6 +133,7 @@ function ns.ShowPopup(sound)
     Place()
     SetLook(RandomHead(), sound.caption or "MIAU!")
     Pose(0.01, 1, 0)
+    frame:SetScript("OnUpdate", OnUpdate)
     frame:Show()
 end
 
@@ -145,14 +149,15 @@ function ns.ToggleMove()
     if not frame then
         Create()
     end
-    if moving then
-        moving = false
+    moving = not moving
+    ns.UpdateMoveLabel()
+    if not moving then
         frame:StopMovingOrSizing()
         frame:EnableMouse(false)
         frame:Hide()
         return
     end
-    moving = true
+    frame:SetScript("OnUpdate", nil)
     ns.RefreshPopup()
     frame:EnableMouse(true)
     frame:Show()
@@ -164,5 +169,7 @@ function ns.RefreshPopup()
         Place()
         SetLook(ns.HEADS[lastHead or 1], "Zieh mich!")
         Pose(1, 1, 0)
+    elseif not ns.db.popup then
+        ns.HidePopup()
     end
 end

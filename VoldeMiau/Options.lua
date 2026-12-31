@@ -157,7 +157,7 @@ local function SoundList(parent, x, y)
 
     if #ns.SOUNDS == 0 then
         local empty = Text(content, "GameFontDisable",
-            "Noch keine Miaus drin.\nSie kommen über tools/build_sounds.sh in den Ordner sounds/.")
+            "Keine Miaus gefunden. Bitte installiere VoldeMiau erneut.")
         empty:SetWidth(240)
         empty:SetPoint("TOPLEFT", 4, -4)
         return
@@ -216,7 +216,7 @@ function ns.BuildOptions()
     -- Left column: when and how loud.
     local y = -64
     y = Heading(panel, "Allgemein", LEFT_X, y)
-    y = Check(panel, "enabled", "Aktiv", "Miaut bei kritischen Treffern. Auch mit /miau an und /miau aus.", LEFT_X, y)
+    y = Check(panel, "enabled", "Aktiv", "Miaut bei kritischen Treffern. Auch mit /miau an und /miau aus.", LEFT_X, y, ns.ResetDetection)
     y = Slider(panel, "volume", "Lautstärke", "Über 100 % spielt das Miau doppelt übereinander und wird dadurch lauter. Ganz oben kann es etwas kratzen.",
         25, ns.MAX_VOLUME, 25, "%d %%", LEFT_X, y)
     y = ChannelButton(panel, LEFT_X, y)
@@ -228,14 +228,14 @@ function ns.BuildOptions()
     y = Heading(panel, "Erkennung", LEFT_X, y - 4)
     y = Check(panel, "onlyMine", "Nur eigene Crits",
         "Das Spiel verrät Add-ons nicht, wer getroffen hat. Ein Crit zählt deshalb nur, wenn du kurz vorher gezaubert oder zugeschlagen hast. Aus: jeder Crit auf dein Ziel miaut, auch die deiner Gruppe.",
-        LEFT_X, y)
+        LEFT_X, y, ns.ResetDetection)
     y = Check(panel, "nameplates", "Crits auf Nebenzielen",
         "Crits auf Gegner, die nicht dein Ziel sind (Flächenschaden). Geht nur, solange gegnerische Namensplaketten an sind.",
-        LEFT_X, y)
+        LEFT_X, y, ns.ResetDetection)
     y = Check(panel, "killGuess", "Todesstoß-Crits schätzen",
         "Ein Treffer, der tötet, kommt ohne Crit-Kennung. Ist er deutlich größer als deine letzten normalen Treffer, zählt er als Crit.",
-        LEFT_X, y)
-    y = Check(panel, "critHeals", "Kritische Heilungen", "Auch bei kritischen Heilungen miauen.", LEFT_X, y)
+        LEFT_X, y, ns.ResetDetection)
+    y = Check(panel, "critHeals", "Kritische Heilungen", "Auch bei kritischen Heilungen miauen.", LEFT_X, y, ns.ResetDetection)
 
     -- Right column: the meows themselves.
     local ry = -64
@@ -254,23 +254,24 @@ function ns.BuildOptions()
 
     ry = Heading(panel, "Kopf", RIGHT_X, ry - 40)
     ry = Check(panel, "popup", "Kopf einblenden",
-        "Zu jedem Miau ploppt ein zufälliger Voldork-Kopf auf und wackelt, solange es läuft.", RIGHT_X, ry)
+        "Zu jedem Miau ploppt ein zufälliger Voldork-Kopf auf und wackelt, solange es läuft.", RIGHT_X, ry, ns.RefreshPopup)
     ry = Slider(panel, "popupSize", "Größe", "Wie groß Kopf und Schriftzug erscheinen.",
         50, 200, 10, "%d %%", RIGHT_X, ry, ns.RefreshPopup)
     local move
-    local function MoveLabel()
+    function ns.UpdateMoveLabel()
         move:SetText(ns.IsMovingPopup() and "Fertig" or "Verschieben")
     end
-    move = Button(panel, "Verschieben", 120, function()
-        ns.ToggleMove()
-        MoveLabel()
-    end)
+    move = Button(panel, "Verschieben", 120, ns.ToggleMove)
     move:SetPoint("TOPLEFT", RIGHT_X, ry)
     Tooltip(move, "Verschieben", "Zeigt den Kopf an, bis du auf Fertig klickst. Solange kannst du ihn mit der Maus ziehen. Geht auch mit /miau bewegen.")
 
+    Check(panel, "minimap", "Minimap-Symbol anzeigen",
+        "Linksklick öffnet die Einstellungen, Rechtsklick spielt ein Miau. Ziehen verschiebt das Symbol.",
+        RIGHT_X, ry - 34, ns.UpdateMinimap)
+
     panel:SetScript("OnShow", function()
         Refresh()
-        MoveLabel()
+        ns.UpdateMoveLabel()
     end)
     Refresh()
 
