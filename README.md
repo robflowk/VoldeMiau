@@ -42,3 +42,7 @@ Die Tests simulieren die WoW-API. Für den Lasttest mit LuaJIT verwende `luajit 
 Das Skript erzeugt die Installationsdatei in `release/`. Das Repository enthält die fertigen Spielmedien. Die Rohaufnahmen und Bildmasken bleiben lokal.
 
 [Code-Review und Speichertests](docs/review-1.4.0.md) · [Projektbeschreibung auf Englisch und Deutsch](release/description.md) · [Änderungen](release/changelog.md)
+
+## Lizenz
+
+Für Quellcode und Dokumentation gilt die [MIT-Lizenz](LICENSE). Die Porträts, Tonaufnahmen und das Logo sind davon ausgenommen. Die Rechte liegen bei den jeweiligen Rechteinhabern. Siehe [Medienhinweise](MEDIA-RIGHTS.md).

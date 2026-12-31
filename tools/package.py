@@ -25,18 +25,21 @@ for folder, suffix in [('heads', '.tga'), ('sounds', '.ogg')]:
 
 if len(files) != len(set(files)):
     raise ValueError('Duplicate TOC entry')
+sources = {name: addon / name for name in files}
+sources['LICENSE.txt'] = root / 'LICENSE'
+sources['MEDIA-RIGHTS.txt'] = root / 'MEDIA-RIGHTS.md'
 out = root / 'release' / f'VoldeMiau-{version}.zip'
 out.parent.mkdir(exist_ok=True)
 tmp = out.with_suffix('.zip.tmp')
 try:
     with zipfile.ZipFile(tmp, 'w') as archive:
-        for name in sorted(files):
+        for name, path in sorted(sources.items()):
             info = zipfile.ZipInfo('VoldeMiau/' + name)
-            archive.writestr(info, (addon / name).read_bytes(), zipfile.ZIP_DEFLATED)
+            archive.writestr(info, path.read_bytes(), zipfile.ZIP_DEFLATED)
     with zipfile.ZipFile(tmp) as archive:
-        if archive.testzip() is not None or len(archive.namelist()) != len(files):
+        if archive.testzip() is not None or len(archive.namelist()) != len(sources):
             raise ValueError('ZIP verification failed')
     tmp.replace(out)
 finally:
     tmp.unlink(missing_ok=True)
-print(out, len(files))
+print(out, len(sources))
