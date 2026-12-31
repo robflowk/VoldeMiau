@@ -1,0 +1,13 @@
+## Interface: 16001
+## Title: Volde|cffff9ec8Miau|r
+## Notes: Hear a random meow and see Voldork on critical hits. German settings via /miau.
+## Notes-deDE: Spielt ein Miau und zeigt einen Voldork-Kopf, wenn du kritisch triffst. Einstellungen unter Optionen > AddOns oder mit /miau.
+## Author: Pudding
+## Version: 1.3.1
+## SavedVariables: VoldeMiauDB
+
+Sounds.lua
+Heads.lua
+Core.lua
+Popup.lua
+Options.lua

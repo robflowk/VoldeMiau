@@ -1,0 +1,5 @@
+.DS_Store
+release/*.zip
+images-src/
+sounds-src/
+__pycache__/
